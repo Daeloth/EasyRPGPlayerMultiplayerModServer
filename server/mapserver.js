@@ -164,16 +164,40 @@ class MapServer {
 
 	disconnectClient(client) {
 		delete this.clients[client.connectionId];
-		if(!client.isBanned) {
-			for(let c in this.clients) {
-				this.clients[c].sendDisconnectPacket(client);
-			}
+		for(let c in this.clients) {
+			this.clients[c].sendDisconnectPacket(client);
 		}
 		this.clientCount--;
 		this.npcSync?.clientLeft(client);
 		if(this.clientCount === 0) {
 			this.gameserver.removeEmptyMap(this);
 		}
+	}
+
+	// A client banned while already in the map stays in `clients` so it keeps
+	// receiving packets from the other players; only its visibility to them
+	// is removed (disconnect announcement + NPC state), mirroring a client
+	// that connected while already banned.
+	clientBanned(client) {
+		for(let c in this.clients) {
+			const other = this.clients[c];
+			if(other == client) continue;
+			other.sendDisconnectPacket(client);
+		}
+		this.npcSync?.clientLeft(client);
+	}
+
+	// Reverse of clientBanned: announce the client to the other players
+	// again and restore its NPC sync membership. The client itself needs no
+	// catch-up packets: it received everyone else's packets while banned.
+	clientUnbanned(client) {
+		for(let c in this.clients) {
+			const other = this.clients[c];
+			if(other == client) continue;
+			other.sendConnectPacket(client);
+			other.sendMDataPackets(client.mdata.getFull());
+		}
+		this.npcSync?.clientJoined(client);
 	}
 }
 

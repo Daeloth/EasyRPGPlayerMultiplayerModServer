@@ -13,7 +13,7 @@ const conf = require('../conf/conf');
 const authRoutes = require('./auth-routes');
 const createFriendsRouter = require('./friends-routes');
 const createBanRouter = require('./ban-routes');
-const { validateSession } = require('./database');
+const { validateSession, isAccountBanned, isIpBanned } = require('./database');
 const { saveCapture, getCaptures, deleteCapture } = require('./database');
 const { optionalAuth } = require('./auth-routes');
 const { loadEmojis } = require("./emojis-load.js");
@@ -147,13 +147,24 @@ class MainServer {
 		return null;
 	}
 
+	findClientByAccountId(accountId) {
+		const id = String(accountId);
+		for (const name in this.gameservers) {
+			const clients = this.gameservers[name].clients;
+			for (const cid in clients) {
+				if (clients[cid].accountId && String(clients[cid].accountId) === id) return clients[cid];
+			}
+		}
+		return null;
+	}
+
 	setAccountBanned(accountId, banned) {
 		const id = String(accountId);
 		for (const name in this.gameservers) {
 			const clients = this.gameservers[name].clients;
 			for (const cid in clients) {
 				if (clients[cid].accountId && String(clients[cid].accountId) === id) {
-					clients[cid].setBanned(banned);
+					clients[cid].setBanned(Boolean(banned) || isIpBanned(clients[cid].ip));
 				}
 			}
 		}
@@ -164,7 +175,7 @@ class MainServer {
 			const clients = this.gameservers[name].clients;
 			for (const cid in clients) {
 				if (clients[cid].ip === ip) {
-					clients[cid].setBanned(banned);
+					clients[cid].setBanned(Boolean(banned) || (clients[cid].accountId ? isAccountBanned(clients[cid].accountId) : false));
 				}
 			}
 		}
@@ -441,7 +452,6 @@ class MainServer {
 	}
 
 	onMessage(client, req) {
-		if(client.isBanned) return;
 		let data = req.data;
 		if(typeof data === "string") return;
 		if (!Buffer.isBuffer(data) || data.length === 0) {
@@ -451,10 +461,14 @@ class MainServer {
 		let type = data.readUint8(0);
 		switch(type) {
 			case 0:
+			    // Map join/change packets must also be accepted from banned
+			    // clients: a banned client stays joined to its map (invisibly
+			    // to the other players) so it keeps receiving their packets.
 			    this.onMapPacket(client, data)
 			break;
 
 			case 1:
+			    if(client.isBanned) return;
 			    if(client.map)
 			        client.map.processPacket(client, data.slice(1));
 			break;
