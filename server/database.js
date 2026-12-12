@@ -96,6 +96,16 @@ function initializeSchema() {
 
         CREATE INDEX IF NOT EXISTS idx_sprite_favorites_account_game ON sprite_favorites(account_id, game_id);
 
+        CREATE TABLE IF NOT EXISTS sprite_tool_data (
+            account_id TEXT NOT NULL,
+            game_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('frame-sets', 'sprite-overrides')),
+            items TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (account_id, game_id, kind),
+            FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+        );
+
         CREATE TABLE IF NOT EXISTS banned_users (
             id INTEGER PRIMARY KEY,
             account_id TEXT NOT NULL UNIQUE,
@@ -784,6 +794,88 @@ function removeSpriteFavorite(accountId, gameId, sheet, spriteIndex) {
     return result.changes > 0;
 }
 
+/**
+ * The sprite tools an account saved within a game (favorite custom frame sets, sprite
+ * overrides): one stored list per kind.
+ *
+ * @param {string|number|bigint} accountId
+ * @param {string} gameId
+ * @returns {Object<string, {items: object[], updatedAt: number}>} only the kinds that were saved
+ */
+function getSpriteToolData(accountId, gameId) {
+    const id = accountId.toString();
+    if (!/^\d+$/.test(id) || !gameId) {
+        return {};
+    }
+
+    const rows = db.prepare(`
+        SELECT kind, items, updated_at
+        FROM sprite_tool_data
+        WHERE account_id = ? AND game_id = ?
+    `).all(id, String(gameId));
+
+    const saved = {};
+    for (const row of rows) {
+        try {
+            saved[row.kind] = { items: JSON.parse(row.items), updatedAt: row.updated_at };
+        } catch {
+            // A broken row counts as none: the page still has its own copy
+        }
+    }
+    return saved;
+}
+
+/**
+ * Replaces the saved list of one kind. The items must have been through
+ * sprite-data-validator.js.
+ *
+ * A player can have the game open on several devices. `baseVersion` is the version of the
+ * list the caller worked from (0 when there was none). If the stored list is a newer one,
+ * another device saved it in the meantime: nothing is written and the stored list comes
+ * back, so the caller can join its changes to it. Without `baseVersion` the list is replaced.
+ *
+ * @param {string|number|bigint} accountId
+ * @param {string} gameId
+ * @param {string} kind - 'frame-sets' or 'sprite-overrides'
+ * @param {object[]} items
+ * @param {number|null} [baseVersion]
+ * @returns {{updatedAt: number} | {conflict: {items: object[], updatedAt: number}}} the version
+ *   of the saved list (always newer than the one it replaced), or the stored list that was in the way
+ */
+function setSpriteToolData(accountId, gameId, kind, items, baseVersion = null) {
+    const id = accountId.toString();
+    if (!/^\d+$/.test(id) || !gameId) {
+        throw new Error('Invalid sprite data arguments');
+    }
+
+    const save = db.transaction(() => {
+        const previous = db.prepare(`
+            SELECT items, updated_at FROM sprite_tool_data
+            WHERE account_id = ? AND game_id = ? AND kind = ?
+        `).get(id, String(gameId), String(kind));
+
+        if (baseVersion !== null && (previous?.updated_at ?? 0) !== baseVersion) {
+            let stored = [];
+            try {
+                stored = JSON.parse(previous.items);
+            } catch {
+                // A broken row counts as an empty list
+            }
+            return { conflict: { items: stored, updatedAt: previous?.updated_at ?? 0 } };
+        }
+
+        const updatedAt = Math.max(now(), (previous?.updated_at ?? 0) + 1);
+        db.prepare(`
+            INSERT INTO sprite_tool_data (account_id, game_id, kind, items, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (account_id, game_id, kind)
+            DO UPDATE SET items = excluded.items, updated_at = excluded.updated_at
+        `).run(id, String(gameId), String(kind), JSON.stringify(items), updatedAt);
+        return { updatedAt };
+    });
+    return save();
+}
+
 function isAccountBanned(accountId) {
     const id = accountId.toString();
     const row = db.prepare('SELECT expires_at FROM banned_users WHERE account_id = ?').get(id);
@@ -907,6 +999,8 @@ module.exports = {
     getSpriteFavorites,
     addSpriteFavorite,
     removeSpriteFavorite,
+    getSpriteToolData,
+    setSpriteToolData,
     isAccountBanned,
     isIpBanned,
     banAccount,
