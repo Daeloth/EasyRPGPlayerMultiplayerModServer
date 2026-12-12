@@ -4,7 +4,10 @@ const fs = require('fs');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 
-const DB_PATH = path.resolve(__dirname, '../../data/auth.db');
+// AUTH_DB_PATH lets tests (and anybody else) use a database of their own
+const DB_PATH = process.env.AUTH_DB_PATH
+    ? path.resolve(process.env.AUTH_DB_PATH)
+    : path.resolve(__dirname, '../../data/auth.db');
 const DATA_DIR = path.dirname(DB_PATH);
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -93,6 +96,16 @@ function initializeSchema() {
 
         CREATE INDEX IF NOT EXISTS idx_sprite_favorites_account_game ON sprite_favorites(account_id, game_id);
 
+        CREATE TABLE IF NOT EXISTS sprite_tool_data (
+            account_id TEXT NOT NULL,
+            game_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('frame-sets', 'sprite-overrides')),
+            items TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (account_id, game_id, kind),
+            FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+        );
+
         CREATE TABLE IF NOT EXISTS banned_users (
             id INTEGER PRIMARY KEY,
             account_id TEXT NOT NULL UNIQUE,
@@ -145,116 +158,23 @@ function ensureRoleColumn() {
     }
 }
 
-function migrateLegacyIntegerIds() {
-    const info = db.prepare('PRAGMA table_info(accounts)').all();
-    const idCol = info.find((column) => column.name === 'id');
-    if (!idCol || idCol.type !== 'INTEGER') return;
-
-    const hasGuestName = info.some((column) => column.name === 'guest_name');
-    const hasRole = info.some((column) => column.name === 'role');
-
-    db.pragma('foreign_keys = OFF');
-    const transaction = db.transaction(() => {
-        db.exec('ALTER TABLE accounts RENAME TO accounts_legacy');
-        db.exec(`
-            CREATE TABLE accounts (
-                id TEXT PRIMARY KEY,
-                account_type TEXT NOT NULL CHECK (account_type IN ('guest', 'registered')),
-                username TEXT UNIQUE,
-                password_hash TEXT,
-                guest_uuid TEXT UNIQUE,
-                ${hasGuestName ? 'guest_name TEXT,' : ''}
-                created_at INTEGER NOT NULL,
-                last_activity_at INTEGER NOT NULL,
-                expires_at INTEGER,
-                role INTEGER NOT NULL DEFAULT 0 CHECK (role IN (0, 1, 2))
-            );
-        `);
-        db.exec(`
-            INSERT INTO accounts (id, account_type, username, password_hash, guest_uuid, ${hasGuestName ? 'guest_name,' : ''} created_at, last_activity_at, expires_at${hasRole ? ', role' : ''})
-            SELECT CAST(id AS TEXT), account_type, username, password_hash, guest_uuid, ${hasGuestName ? 'guest_name,' : ''} created_at, last_activity_at, expires_at${hasRole ? ', role' : ', 0'} FROM accounts_legacy;
-        `);
-
-        db.exec('ALTER TABLE sessions RENAME TO sessions_legacy');
-        db.exec(`
-            CREATE TABLE sessions (
-                token TEXT PRIMARY KEY,
-                account_id TEXT NOT NULL,
-                created_at INTEGER NOT NULL,
-                expires_at INTEGER NOT NULL,
-                FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
-            );
-        `);
-        db.exec(`
-            INSERT INTO sessions (token, account_id, created_at, expires_at)
-            SELECT token, CAST(account_id AS TEXT), created_at, expires_at FROM sessions_legacy;
-        `);
-
-        db.exec('ALTER TABLE account_data RENAME TO account_data_legacy');
-        db.exec(`
-            CREATE TABLE account_data (
-                account_id TEXT PRIMARY KEY,
-                achievements TEXT DEFAULT '{}',
-                items TEXT DEFAULT '{}',
-                progress TEXT DEFAULT '{}',
-                custom_data TEXT DEFAULT '{}',
-                FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
-            );
-        `);
-        db.exec(`
-            INSERT INTO account_data (account_id, achievements, items, progress, custom_data)
-            SELECT CAST(account_id AS TEXT), achievements, items, progress, custom_data FROM account_data_legacy;
-        `);
-
-        db.exec('ALTER TABLE friendships RENAME TO friendships_legacy');
-        db.exec(`
-            CREATE TABLE friendships (
-                id INTEGER PRIMARY KEY,
-                requester_id TEXT NOT NULL,
-                addressee_id TEXT NOT NULL,
-                status TEXT NOT NULL CHECK (status IN ('pending', 'accepted')),
-                created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL,
-                FOREIGN KEY (requester_id) REFERENCES accounts(id) ON DELETE CASCADE,
-                FOREIGN KEY (addressee_id) REFERENCES accounts(id) ON DELETE CASCADE
-            );
-        `);
-        db.exec(`
-            INSERT INTO friendships (requester_id, addressee_id, status, created_at, updated_at)
-            SELECT CAST(requester_id AS TEXT), CAST(addressee_id AS TEXT), status, created_at, updated_at FROM friendships_legacy;
-        `);
-
-        db.exec('ALTER TABLE captures RENAME TO captures_legacy');
-        db.exec(`
-            CREATE TABLE captures (
-                id INTEGER PRIMARY KEY,
-                account_id TEXT NOT NULL,
-                game_id TEXT NOT NULL,
-                capture_id TEXT NOT NULL,
-                created_at INTEGER NOT NULL,
-                FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
-            );
-        `);
-        db.exec(`
-            INSERT INTO captures (account_id, game_id, capture_id, created_at)
-            SELECT CAST(account_id AS TEXT), game_id, capture_id, created_at FROM captures_legacy;
-        `);
-
-        db.exec('DROP TABLE accounts_legacy');
-        db.exec('DROP TABLE sessions_legacy');
-        db.exec('DROP TABLE account_data_legacy');
-        db.exec('DROP TABLE friendships_legacy');
-        db.exec('DROP TABLE captures_legacy');
-    });
-    transaction();
-    db.pragma('foreign_keys = ON');
+// Databases from before account ids became text (integer ids) are no longer converted.
+// Refuse them with a clear message instead of failing later in some query.
+function assertCurrentAccountIds() {
+    const idColumn = db.prepare('PRAGMA table_info(accounts)').all().find((column) => column.name === 'id');
+    if (idColumn && idColumn.type !== 'TEXT') {
+        throw new Error(
+            `The database ${DB_PATH} was made by an old version of the server (integer account ids), ` +
+            'which is no longer supported. Move or delete it to start with a new one.'
+        );
+    }
 }
 
 initializeSchema();
 ensureGuestNameColumn();
 ensurePlaytimeColumns();
 ensureRoleColumn();
-migrateLegacyIntegerIds();
+assertCurrentAccountIds();
 
 function generateAccountId() {
     const buffer = crypto.randomBytes(8);
@@ -874,6 +794,88 @@ function removeSpriteFavorite(accountId, gameId, sheet, spriteIndex) {
     return result.changes > 0;
 }
 
+/**
+ * The sprite tools an account saved within a game (favorite custom frame sets, sprite
+ * overrides): one stored list per kind.
+ *
+ * @param {string|number|bigint} accountId
+ * @param {string} gameId
+ * @returns {Object<string, {items: object[], updatedAt: number}>} only the kinds that were saved
+ */
+function getSpriteToolData(accountId, gameId) {
+    const id = accountId.toString();
+    if (!/^\d+$/.test(id) || !gameId) {
+        return {};
+    }
+
+    const rows = db.prepare(`
+        SELECT kind, items, updated_at
+        FROM sprite_tool_data
+        WHERE account_id = ? AND game_id = ?
+    `).all(id, String(gameId));
+
+    const saved = {};
+    for (const row of rows) {
+        try {
+            saved[row.kind] = { items: JSON.parse(row.items), updatedAt: row.updated_at };
+        } catch {
+            // A broken row counts as none: the page still has its own copy
+        }
+    }
+    return saved;
+}
+
+/**
+ * Replaces the saved list of one kind. The items must have been through
+ * sprite-data-validator.js.
+ *
+ * A player can have the game open on several devices. `baseVersion` is the version of the
+ * list the caller worked from (0 when there was none). If the stored list is a newer one,
+ * another device saved it in the meantime: nothing is written and the stored list comes
+ * back, so the caller can join its changes to it. Without `baseVersion` the list is replaced.
+ *
+ * @param {string|number|bigint} accountId
+ * @param {string} gameId
+ * @param {string} kind - 'frame-sets' or 'sprite-overrides'
+ * @param {object[]} items
+ * @param {number|null} [baseVersion]
+ * @returns {{updatedAt: number} | {conflict: {items: object[], updatedAt: number}}} the version
+ *   of the saved list (always newer than the one it replaced), or the stored list that was in the way
+ */
+function setSpriteToolData(accountId, gameId, kind, items, baseVersion = null) {
+    const id = accountId.toString();
+    if (!/^\d+$/.test(id) || !gameId) {
+        throw new Error('Invalid sprite data arguments');
+    }
+
+    const save = db.transaction(() => {
+        const previous = db.prepare(`
+            SELECT items, updated_at FROM sprite_tool_data
+            WHERE account_id = ? AND game_id = ? AND kind = ?
+        `).get(id, String(gameId), String(kind));
+
+        if (baseVersion !== null && (previous?.updated_at ?? 0) !== baseVersion) {
+            let stored = [];
+            try {
+                stored = JSON.parse(previous.items);
+            } catch {
+                // A broken row counts as an empty list
+            }
+            return { conflict: { items: stored, updatedAt: previous?.updated_at ?? 0 } };
+        }
+
+        const updatedAt = Math.max(now(), (previous?.updated_at ?? 0) + 1);
+        db.prepare(`
+            INSERT INTO sprite_tool_data (account_id, game_id, kind, items, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (account_id, game_id, kind)
+            DO UPDATE SET items = excluded.items, updated_at = excluded.updated_at
+        `).run(id, String(gameId), String(kind), JSON.stringify(items), updatedAt);
+        return { updatedAt };
+    });
+    return save();
+}
+
 function isAccountBanned(accountId) {
     const id = accountId.toString();
     const row = db.prepare('SELECT expires_at FROM banned_users WHERE account_id = ?').get(id);
@@ -997,6 +999,8 @@ module.exports = {
     getSpriteFavorites,
     addSpriteFavorite,
     removeSpriteFavorite,
+    getSpriteToolData,
+    setSpriteToolData,
     isAccountBanned,
     isIpBanned,
     banAccount,

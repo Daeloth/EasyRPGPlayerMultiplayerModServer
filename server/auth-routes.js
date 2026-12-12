@@ -20,8 +20,11 @@ const {
     getGuestAccountTtlDays,
     getSpriteFavorites,
     addSpriteFavorite,
-    removeSpriteFavorite
+    removeSpriteFavorite,
+    getSpriteToolData,
+    setSpriteToolData
 } = require('./database');
+const { KINDS, isGameId, validateSpriteData } = require('./sprite-data-validator');
 
 const router = express.Router();
 
@@ -351,6 +354,38 @@ router.delete('/sprite-favorites', requireAuth, (req, res) => {
     }
     const removed = removeSpriteFavorite(req.auth.accountId, gameId, sheet, spriteIndex);
     res.json({ success: removed });
+});
+
+// The sprite tools a player saves (favorite custom frame sets, sprite overrides): one list per
+// kind and game, kept in the account so they follow the player to another browser or device.
+router.get('/sprite-data', requireAuth, (req, res) => {
+    const { gameId } = req.query;
+    if (!isGameId(gameId)) {
+        return res.status(400).json({ error: 'gameId required' });
+    }
+    res.json(getSpriteToolData(req.auth.accountId, gameId));
+});
+
+// `baseVersion` (optional) is the version of the list the page worked from. When another device
+// saved a newer one meanwhile, nothing is stored and the answer is 409 with the stored list, so
+// the page can join its changes to it and send again.
+router.put('/sprite-data', requireAuth, (req, res) => {
+    const { gameId, kind, items, baseVersion } = req.body || {};
+    if (!isGameId(gameId) || !KINDS.includes(kind)) {
+        return res.status(400).json({ error: 'gameId and kind required' });
+    }
+    if (baseVersion !== undefined && !(Number.isSafeInteger(baseVersion) && baseVersion >= 0)) {
+        return res.status(400).json({ error: 'baseVersion must be a whole number' });
+    }
+    const checked = validateSpriteData(kind, items);
+    if (!checked.ok) {
+        return res.status(400).json({ error: checked.error });
+    }
+    const saved = setSpriteToolData(req.auth.accountId, gameId, kind, checked.items, baseVersion ?? null);
+    if (saved.conflict) {
+        return res.status(409).json({ error: 'Changed on another device', ...saved.conflict });
+    }
+    res.json({ updatedAt: saved.updatedAt });
 });
 
 router.get('/users/:id', (req, res) => {
