@@ -279,37 +279,6 @@ router.get('/auth/me', optionalAuth, (req, res) => {
     });
 });
 
-router.post('/auth/switch', requireAuth, (req, res) => {
-    const { targetAccountId } = req.body;
-    if (!targetAccountId) {
-        return res.status(400).json({ error: 'Target account ID required' });
-    }
-
-    const targetAccount = getAccountById(targetAccountId);
-    if (!targetAccount) {
-        return res.status(404).json({ error: 'Account not found' });
-    }
-
-    if (targetAccount.account_type === 'guest' && targetAccount.expires_at && targetAccount.expires_at < Date.now()) {
-        return res.status(401).json({ error: 'Guest account has expired' });
-    }
-
-    deleteSessionsForAccount(req.auth.accountId);
-    const session = createSession(targetAccountId);
-
-    const accountData = getAccountData(targetAccountId);
-    res.json({
-        authenticated: true,
-        accountType: targetAccount.account_type,
-        accountId: targetAccount.id.toString(),
-        username: targetAccount.username ?? targetAccount.guest_name,
-        guestUuid: targetAccount.guest_uuid,
-        role: targetAccount.role,
-        authToken: session.token,
-        ...accountData
-    });
-});
-
 router.post('/auth/cleanup-guests', (req, res) => {
     const deletedCount = cleanupExpiredGuests();
     res.json({ deletedCount });
