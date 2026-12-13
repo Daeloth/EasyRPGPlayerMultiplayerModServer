@@ -3,6 +3,12 @@ const path = require('path');
 const fs = require('fs');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
+const {
+    SlidingWindowRateLimiter,
+    normalizeLimit,
+    normalizeMaxSecondsPerRequest,
+    DEFAULT_RATE_LIMITS,
+} = require('./rate-limit');
 
 // AUTH_DB_PATH lets tests (and anybody else) use a database of their own
 const DB_PATH = process.env.AUTH_DB_PATH
@@ -476,14 +482,60 @@ function getAccountData(accountId) {
     };
 }
 
-function addPlaytime(accountId, gameId, seconds) {
+// Playtime is reported by the client, so a forged report must not be able to credit
+// more than a plausible amount: `seconds` is capped per request and how often an
+// account may report is limited (both configurable under rules.rateLimit.playtime;
+// the HTTP route passes its own limiter/limits, direct callers get the defaults here).
+let defaultPlaytimeSettings = { maxSeconds: normalizeMaxSecondsPerRequest(undefined) };
+let defaultPlaytimeLimiter = new SlidingWindowRateLimiter(
+    normalizeLimit(null, DEFAULT_RATE_LIMITS.playtime)
+);
+try {
+    const confPlaytime = require('../conf/conf').rules?.rateLimit?.playtime;
+    if (confPlaytime) {
+        defaultPlaytimeSettings.maxSeconds = normalizeMaxSecondsPerRequest(confPlaytime.maxSecondsPerRequest);
+        const normalized = normalizeLimit(confPlaytime, DEFAULT_RATE_LIMITS.playtime);
+        defaultPlaytimeLimiter = new SlidingWindowRateLimiter(normalized);
+    }
+} catch (_) {
+    // No readable config: the defaults above apply.
+}
+
+function playtimeError(code, message, retryAfterMs) {
+    const error = new Error(message);
+    error.code = code;
+    error.status = code === 'PLAYTIME_TOO_FREQUENT' ? 429 : 400;
+    if (retryAfterMs !== undefined) error.retryAfterMs = retryAfterMs;
+    return error;
+}
+
+function addPlaytime(accountId, gameId, seconds, options = {}) {
     const id = accountId.toString();
     if (!/^\d+$/.test(id)) {
         return getAccountData(id);
     }
+    if (typeof gameId !== 'string' || !gameId) {
+        throw playtimeError('PLAYTIME_INVALID', 'gameId required');
+    }
+    // Only numbers and numeric strings are playtime reports; booleans, arrays and
+    // objects must not sneak through Number() conversion.
+    if (typeof seconds !== 'number' && typeof seconds !== 'string') {
+        throw playtimeError('PLAYTIME_INVALID', 'seconds must be a number');
+    }
     const delta = Math.floor(Number(seconds));
-    if (!Number.isFinite(delta) || delta <= 0 || !gameId) {
-        return getAccountData(id);
+    if (!Number.isFinite(delta) || delta <= 0) {
+        throw playtimeError('PLAYTIME_INVALID', 'seconds must be a positive number');
+    }
+    const maxSeconds = options.maxSecondsPerRequest !== undefined
+        ? normalizeMaxSecondsPerRequest(options.maxSecondsPerRequest)
+        : defaultPlaytimeSettings.maxSeconds;
+    if (delta > maxSeconds) {
+        throw playtimeError('PLAYTIME_TOO_LARGE', `seconds must be at most ${maxSeconds} per request`);
+    }
+    const limiter = options.rateLimiter || defaultPlaytimeLimiter;
+    const attempt = limiter.tryAcquire(id);
+    if (!attempt.allowed) {
+        throw playtimeError('PLAYTIME_TOO_FREQUENT', 'Too many playtime reports, try again later', attempt.retryAfterMs);
     }
 
     const transaction = db.transaction(() => {

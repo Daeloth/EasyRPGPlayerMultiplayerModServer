@@ -22,11 +22,16 @@ const {
 } = require('./custom-charsets');
 const selectGamePage = require('./game-page');
 const { createFrameCaptureRouter } = require('./frame-captures');
+const { ConnectionRegistry } = require('./connection-registry');
+const { createRateLimiter, clientIpFromRequest, DEFAULT_RATE_LIMITS } = require('./rate-limit');
 
 class MainServer {
 	gameservers;
 	#clients;
+	#connections;
+	#wsRateLimiter;
 	#host;
+	#httpServer;
 	mdata;
 	#frontendPath;
 	#frameBufferUploadDir;
@@ -45,17 +50,40 @@ class MainServer {
 		this.#refreshGameList();
 		this.#app = this.#buildExpressApp(hostArgs);
 
+		// How many connections one address may open per window, and how many may
+		// be live at once per account / per address (older ones are dropped).
+		this.#wsRateLimiter = createRateLimiter(
+			conf.rules?.rateLimit?.websocket,
+			DEFAULT_RATE_LIMITS.websocket
+		);
+		this.#connections = new ConnectionRegistry({
+			maxPerAccount: conf.rules?.connection?.maxPerAccount,
+			maxPerIp: conf.rules?.connection?.maxPerIp,
+			onEvict: (evicted, reason) => this.#dropClient(evicted, reason),
+		});
+		const verifyClient = (info, callback) => {
+			const ip = clientIpFromRequest(info.req, hostArgs.trustProxy);
+			const result = this.#wsRateLimiter.tryAcquire(ip);
+			if (!result.allowed) {
+				LogHelper.warn(`Rejected WebSocket connection from ${ip}: too many connections`);
+				return callback(false, 429, 'Too Many Requests');
+			}
+			callback(true);
+		};
+
 		if(hostArgs.https)
 		{
 			const cert = fs.readFileSync(hostArgs.https.certpath);
 			const key = fs.readFileSync(hostArgs.https.keypath);
 			const httpsServer = https.createServer({cert, key}, this.#app).listen(hostArgs.port);
-			this.#host = new WebSocket.Server({server: httpsServer});
+			this.#httpServer = httpsServer;
+			this.#host = new WebSocket.Server({server: httpsServer, verifyClient});
 		}
 		else
 		{
 			const httpServer = http.createServer(this.#app).listen(hostArgs.port);
-			this.#host = new WebSocket.Server({server: httpServer});
+			this.#httpServer = httpServer;
+			this.#host = new WebSocket.Server({server: httpServer, verifyClient});
 		}
 
 		this.#emojisIndex = loadEmojis(this.#emojisDir);
@@ -444,11 +472,27 @@ class MainServer {
 
 	onConnect(client, request) {
 		let mclient = new MClient(client, request, this);
-		this.#clients[client.connectionId] = mclient;
+		this.#clients[mclient.connectionId] = mclient;
+		client.on('close', ()=>this.onClose(mclient));
+		// Drops the oldest connection of this account / address when the
+		// configured concurrent-connection caps would be exceeded.
+		this.#connections.register(mclient);
 		if(conf.echo) mclient.echoId();
 		mclient.sendMDataPackets(this.mdata.getFull());
 		client.onmessage = (req)=>this.onMessage(mclient, req);
-		client.on('close', ()=>this.onClose(mclient));
+	}
+
+	#dropClient(oldClient, reason) {
+		const limit = reason === 'account' ? 'account connection limit' : 'IP connection limit';
+		LogHelper.warn(`Dropping connection ${oldClient.connectionId} (${limit} reached by a newer connection)`);
+		const ws = oldClient.ws;
+		if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+			try {
+				ws.close(4001, 'Replaced by a newer connection');
+			} catch (error) {
+				LogHelper.warn(`Failed to drop connection ${oldClient.connectionId}: ${error.message}`);
+			}
+		}
 	}
 
 	onMessage(client, req) {
@@ -491,6 +535,8 @@ class MainServer {
 	}
 
 	onClose(client) {
+		this.#connections.unregister(client);
+		delete this.#clients[client.connectionId];
 		client.game.disconnectClient(client);
 		if(!client.game.clientsCount) delete this.gameservers[client.game.name];
 		LogHelper.log(`Client ${client.connectionId} closed connection.`);
@@ -500,6 +546,16 @@ class MainServer {
 		for(let c in this.#clients) {
 			this.#clients[c].sendMDataPackets(mdataSlots);
 		}
+	}
+
+	close(callback = () => {}) {
+		for (const client of Object.values(this.#clients)) {
+			try { client.ws.terminate(); } catch (_) { /* already gone */ }
+		}
+		this.#host.close(() => {
+			this.#httpServer.closeAllConnections?.();
+			this.#httpServer.close(() => callback());
+		});
 	}
 }
 

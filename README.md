@@ -95,6 +95,29 @@ session) and is never included in the public `/api/users/<id>` profile.
 The guest UUID is shown in the UI (with a copy button) so it can be pasted into
 **Register** (to convert that guest) or **Load Guest Account** (to switch to it).
 
+## Rate limits and connection caps
+
+Configured under `rules` in `conf/default.json` (override in `conf/conf.json` or
+`conf/conf.local.json`). A `"max"` of `0` disables that limit. Rejected HTTP
+requests get `429` with a `Retry-After` header.
+
+- `rules.rateLimit.login` — failed logins only, per IP (`ip`, default 20/min)
+  and per username (`account`, default 10/15 min). A successful login clears
+  the username counter.
+- `rules.rateLimit.register` — registration attempts per IP (default 10/hour).
+- `rules.rateLimit.guest` — new guest accounts per IP (default 30/hour;
+  already signed-in requests create nothing and are not counted).
+- `rules.rateLimit.websocket` — connection attempts per IP (default 30/min);
+  excess handshakes are refused with `429`.
+- `rules.rateLimit.playtime` — `POST /api/account/playtime` accepts at most
+  `maxSecondsPerRequest` (default 300) per report and at most `max` reports
+  per `windowSeconds` (default 10/min) per account; larger or more frequent
+  reports are rejected (`400`/`429`).
+- `rules.connection.maxPerAccount` (default 1) and `rules.connection.maxPerIp`
+  (default 12) — concurrent WebSocket connections. When a new connection
+  would exceed either cap, the oldest connection in that group is dropped
+  (closed with code `4001`, "Replaced by a newer connection").
+
 ## Frontend dependency
 
 The frontend is included as a Git submodule at `backend/frontend/`.

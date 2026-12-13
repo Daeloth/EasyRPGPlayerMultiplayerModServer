@@ -24,6 +24,9 @@ class GameServer {
 	}
 
 	disconnectClient(client) {
+		// A dropped connection can report its close more than once (eviction
+		// plus the socket finally closing); only the first one counts.
+		if (!this.clients[client.connectionId]) return;
 		delete this.clients[client.connectionId];
 		if(client.map) {
 			client.map.disconnectClient(client);

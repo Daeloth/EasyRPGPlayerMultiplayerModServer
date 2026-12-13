@@ -4,6 +4,7 @@ const BufferBuilder = require('../bufferbuilder');
 const config = require('../conf/conf');
 const LogHelper = require('../loghelper');
 const { validateSession, isAccountBanned, isIpBanned } = require('../server/database');
+const { clientIpFromRequest } = require('../server/rate-limit');
 
 const MAX_DATA_BATCH_BYTES = 1024 * 1024;
 const MAX_DATA_PAYLOAD_LENGTH = 0xffff;
@@ -39,8 +40,7 @@ class MClient {
 		this.#server = server;
 		this.#connectionId = lastConnectionId++;
 
-		const forwarded = request.headers['x-forwarded-for'];
-		this.#ip = (config.server.trustProxy && forwarded ? String(forwarded).split(',')[0].trim() : request.socket.remoteAddress);
+		this.#ip = clientIpFromRequest(request, config.server.trustProxy);
 		this.#banned = isIpBanned(this.#ip);
 		
 		const url = new URL(request.url, "http://localhost");

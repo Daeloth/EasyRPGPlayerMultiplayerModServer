@@ -11,7 +11,18 @@
 
 	"rules": {
 		"connection": {
-			"maxPerIp": 12
+			"maxPerIp": 12,
+			"maxPerAccount": 1
+		},
+		"rateLimit": {
+			"login": {
+				"ip": { "max": 20, "windowSeconds": 60 },
+				"account": { "max": 10, "windowSeconds": 900 }
+			},
+			"register": { "max": 10, "windowSeconds": 3600 },
+			"guest": { "max": 30, "windowSeconds": 3600 },
+			"websocket": { "max": 30, "windowSeconds": 60 },
+			"playtime": { "max": 10, "windowSeconds": 60, "maxSecondsPerRequest": 300 }
 		},
 		"mdata": {
 			"maxSlot": 1024,
