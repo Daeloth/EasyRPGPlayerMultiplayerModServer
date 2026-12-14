@@ -2,6 +2,21 @@ const MData = require("../multplayerdata/mdata");
 const config = require('../conf/conf');
 const LogHelper = require("../loghelper");
 const { NpcSyncModule } = require("./modules/npc-sync");
+const { ChatRateLimiter } = require("./chat-rate-limit");
+
+// Slot of the chat messages (DataPacketSlot::chatmsg in the game). The payload is the
+// nametag (32 bytes) and then the message (up to 512 bytes, UTF-8, ends with a 0 byte).
+const CHAT_MESSAGE_SLOT = 11;
+const CHAT_NAMETAG_BYTES = 32;
+
+/** Number of characters (not bytes) of the message inside a chat message payload. */
+function chatMessageCharacters(payload) {
+	const message = payload.subarray(Math.min(CHAT_NAMETAG_BYTES, payload.length));
+	const end = message.indexOf(0);
+	return Array.from(message.toString('utf8', 0, end < 0 ? message.length : end)).length;
+}
+// One limiter for the whole server, so changing maps or games doesn't refill the tokens
+const chatRateLimiter = new ChatRateLimiter(config.rules.chatRateLimit);
 
 const MAX_DATA_BATCH_BYTES = 1024 * 1024;
 const MAX_DATA_BATCH_RECORDS = 0xffff;
@@ -41,6 +56,14 @@ class MapServer {
 		{
 			LogHelper.warn(`Client ${client.connectionId} sent data too large, max allowed is ${config.rules.mdata.maxSlotDataSize} received is ${packet.data.length}`);
 			return;
+		}
+		if(packet.slot == CHAT_MESSAGE_SLOT) {
+			const sender = client.accountId ? `account:${client.accountId}` : `ip:${client.ip}`;
+			const result = chatRateLimiter.tryConsume(sender, chatMessageCharacters(packet.data));
+			if(!result.allowed) {
+				LogHelper.warn(`Client ${client.connectionId} sent chat too fast, message dropped (retry in ${Math.ceil(result.retryAfterMs / 1000)}s)`);
+				return;
+			}
 		}
 		if(this.npcSync?.isSlotHandledByThisModule(packet.slot)) {
 			this.npcSync.processPacket(client, packet.slot, packet.data);

@@ -24,6 +24,12 @@
 			"websocket": { "max": 30, "windowSeconds": 60 },
 			"playtime": { "max": 10, "windowSeconds": 60, "maxSecondsPerRequest": 300 }
 		},
+		"chatRateLimit": {
+			"capacity": 8,
+			"refillSeconds": 10,
+			"characterCapacity": 1500,
+			"characterRefillPerSecond": 24
+		},
 		"mdata": {
 			"maxSlot": 1024,
 			"maxSlotDataSize": 1024,
