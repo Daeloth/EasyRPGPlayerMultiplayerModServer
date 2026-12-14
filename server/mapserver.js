@@ -51,6 +51,7 @@ class MapServer {
 		if(packet.slot > config.rules.mdata.maxSlot)
 		{
 			LogHelper.warn(`Client ${client.connectionId} send data with slot id to lange, max allowed is ${config.rules.mdata.maxSlot} received is ${packet.slot}`);	
+			return;
 		}
 		if(packet.data.length > config.rules.mdata.maxSlotDataSize) 
 		{
