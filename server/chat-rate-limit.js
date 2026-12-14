@@ -18,15 +18,7 @@
 // This lets a conversation come in bursts without allowing sustained spam. A refused
 // message uses nothing from either bucket.
 
-const DEFAULTS = {
-	capacity: 8,
-	refillSeconds: 10,
-	characterCapacity: 1500,
-	characterRefillPerSecond: 24,
-};
 const MAX_TRACKED_KEYS = 10000;
-
-const positive = (value, fallback) => (Number.isFinite(value) && value > 0 ? value : fallback);
 
 class ChatRateLimiter {
 	#capacity;
@@ -36,10 +28,10 @@ class ChatRateLimiter {
 	#senders = new Map();
 
 	constructor(options = {}) {
-		this.#capacity = Math.max(1, Math.floor(positive(options.capacity, DEFAULTS.capacity)));
-		this.#messageRefillPerMs = 1 / (positive(options.refillSeconds, DEFAULTS.refillSeconds) * 1000);
-		this.#characterCapacity = Math.max(1, Math.floor(positive(options.characterCapacity, DEFAULTS.characterCapacity)));
-		this.#characterRefillPerMs = positive(options.characterRefillPerSecond, DEFAULTS.characterRefillPerSecond) / 1000;
+		this.#capacity = options.capacity;
+		this.#messageRefillPerMs = 1 / options.refillSeconds / 1000;
+		this.#characterCapacity = options.characterCapacity;
+		this.#characterRefillPerMs = options.characterRefillPerSecond / 1000;
 	}
 
 	#tokensNow(sender, now) {
@@ -85,4 +77,4 @@ class ChatRateLimiter {
 	}
 }
 
-module.exports = { ChatRateLimiter, DEFAULTS };
+module.exports = { ChatRateLimiter };
