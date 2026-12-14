@@ -347,12 +347,7 @@ function createAuthRouter(options = {}) {
             ...accountData
         });
     });
-
-    router.post('/auth/cleanup-guests', (req, res) => {
-        const deletedCount = cleanupExpiredGuests();
-        res.json({ deletedCount });
-    });
-
+    
     router.post('/account/playtime', requireAuth, (req, res) => {
         const { gameId, seconds } = req.body;
         if (!gameId || typeof gameId !== 'string') {

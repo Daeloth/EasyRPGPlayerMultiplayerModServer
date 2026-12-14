@@ -41,7 +41,7 @@ class MainServer {
 	#emojisIndex;
 	constructor (hostArgs) {
 		this.#clients = {};
-		this.gameservers = {};
+		this.gameservers = new Map();
 		this.mdata = new MData();
 		this.#frontendPath = this.#resolveFrontendPath(hostArgs);
 		this.#frameBufferUploadDir = path.resolve(hostArgs.frameBufferUploadDir);
@@ -128,24 +128,24 @@ class MainServer {
 
 	getTotalPlayers() {
 		let count = 0;
-		for(let name in this.gameservers) {
-			count += this.gameservers[name].clientsCount;
+		for(const gs of this.gameservers.values()) {
+			count += gs.clientsCount;
 		}
 		return count;
 	}
 
 	getGamePlayerCounts() {
-		let counts = {};
-		for(let name in this.gameservers) {
-			counts[name] = this.gameservers[name].clientsCount;
+		const counts = new Map();
+		for(const [name, gs] of this.gameservers) {
+			counts.set(name, gs.clientsCount);
 		}
-		return counts;
+		return Object.fromEntries(counts);
 	}
 
 	getOnlineAccountIds() {
 		const ids = new Set();
-		for(let name in this.gameservers) {
-			const clients = this.gameservers[name].clients;
+		for(const gs of this.gameservers.values()) {
+			const clients = gs.clients;
 			for(let cid in clients) {
 				const accountId = clients[cid].accountId;
 				if(accountId) ids.add(String(accountId));
@@ -155,17 +155,17 @@ class MainServer {
 	}
 
 	findClientByConnectionId(connectionId) {
-		for (const name in this.gameservers) {
-			const client = this.gameservers[name].clients[connectionId];
+		for (const gs of this.gameservers.values()) {
+			const client = gs.clients[connectionId];
 			if (client) return client;
 		}
 		return null;
 	}
 
 	findClientByUsername(username, gameName = null) {
-		const servers = gameName && this.gameservers[gameName]
-			? [this.gameservers[gameName]]
-			: Object.values(this.gameservers);
+		const servers = gameName && this.gameservers.has(gameName)
+			? [this.gameservers.get(gameName)]
+			: [...this.gameservers.values()];
 		for (const gs of servers) {
 			for (const cid in gs.clients) {
 				const client = gs.clients[cid];
@@ -177,8 +177,8 @@ class MainServer {
 
 	findClientByAccountId(accountId) {
 		const id = String(accountId);
-		for (const name in this.gameservers) {
-			const clients = this.gameservers[name].clients;
+		for (const gs of this.gameservers.values()) {
+			const clients = gs.clients;
 			for (const cid in clients) {
 				if (clients[cid].accountId && String(clients[cid].accountId) === id) return clients[cid];
 			}
@@ -188,8 +188,8 @@ class MainServer {
 
 	setAccountBanned(accountId, banned) {
 		const id = String(accountId);
-		for (const name in this.gameservers) {
-			const clients = this.gameservers[name].clients;
+		for (const gs of this.gameservers.values()) {
+			const clients = gs.clients;
 			for (const cid in clients) {
 				if (clients[cid].accountId && String(clients[cid].accountId) === id) {
 					clients[cid].setBanned(Boolean(banned) || isIpBanned(clients[cid].ip));
@@ -199,8 +199,8 @@ class MainServer {
 	}
 
 	setIpBanned(ip, banned) {
-		for (const name in this.gameservers) {
-			const clients = this.gameservers[name].clients;
+		for (const gs of this.gameservers.values()) {
+			const clients = gs.clients;
 			for (const cid in clients) {
 				if (clients[cid].ip === ip) {
 					clients[cid].setBanned(Boolean(banned) || (clients[cid].accountId ? isAccountBanned(clients[cid].accountId) : false));
@@ -228,7 +228,7 @@ class MainServer {
 				total: this.getTotalPlayers()
 			};
 			if(game) {
-				const gs = this.gameservers[game];
+				const gs = this.gameservers.get(game);
 				response.game = game;
 				response.count = gs ? gs.clientsCount : 0;
 			} else {
@@ -336,7 +336,7 @@ class MainServer {
 			const mapId = req.query.mapId !== undefined ? Number(req.query.mapId) : null;
 			let players = [];
 			if(game) {
-				const gs = this.gameservers[game];
+				const gs = this.gameservers.get(game);
 				if(gs) {
 					if(scope === 'map') {
 						// Map scope without a valid map id has no players.
@@ -464,10 +464,12 @@ class MainServer {
 	}
 
 	getGameServer(name) {
-		if(!this.gameservers[name])
-			this.gameservers[name] = new GameServer(name, this);
-
-		return this.gameservers[name];
+		let gs = this.gameservers.get(name);
+		if(!gs) {
+			gs = new GameServer(name, this);
+			this.gameservers.set(name, gs);
+		}
+		return gs;
 	}
 
 	onConnect(client, request) {
@@ -538,7 +540,7 @@ class MainServer {
 		this.#connections.unregister(client);
 		delete this.#clients[client.connectionId];
 		client.game.disconnectClient(client);
-		if(!client.game.clientsCount) delete this.gameservers[client.game.name];
+		if(!client.game.clientsCount) this.gameservers.delete(client.game.name);
 		LogHelper.log(`Client ${client.connectionId} closed connection.`);
 	}
 
