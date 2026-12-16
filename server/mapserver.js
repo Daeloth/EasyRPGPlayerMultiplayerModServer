@@ -63,6 +63,14 @@ class MapServer {
 			const result = chatRateLimiter.tryConsume(sender, chatMessageCharacters(packet.data));
 			if(!result.allowed) {
 				LogHelper.warn(`Client ${client.connectionId} sent chat too fast, message dropped (retry in ${Math.ceil(result.retryAfterMs / 1000)}s)`);
+				const authorStr = "[info]";
+				const message = `You are sending messages too fast, wait ${Math.ceil(result.retryAfterMs / 1000)}s before trying again.`
+				const chatMessageData = Buffer.alloc(512+32);
+				chatMessageData.fill(0);
+				const encoder = new TextEncoder();
+				chatMessageData.set(encoder.encode(authorStr).slice(0, 32), 0);
+				chatMessageData.set(encoder.encode(message).slice(0, 512), 32);
+				client.sendMDataPackets(MData.make({accountId: 0}, CHAT_MESSAGE_SLOT, chatMessageData, MData.scope.responce));
 				return;
 			}
 		}
