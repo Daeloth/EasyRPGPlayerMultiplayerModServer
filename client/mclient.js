@@ -274,6 +274,19 @@ class MClient {
 		this.ws.send(buffer.get());
 		LogHelper.log(`Outgoing disconnect: client ${this.connectionId}, accountId=${accountId}, data: ${buffer.get().toString("hex")}`)
 	}
+
+	sendSystemMessage(messageString) 
+	{
+		const CHAT_MESSAGE_SLOT = 11;
+		const authorStr = "[info]";
+		const message = messageString;
+		const chatMessageData = Buffer.alloc(512+32);
+		chatMessageData.fill(0);
+		const encoder = new TextEncoder();
+		chatMessageData.set(encoder.encode(authorStr).slice(0, 32), 0);
+		chatMessageData.set(encoder.encode(message).slice(0, 512), 32);
+		this.sendMDataPackets(MData.make({accountId: 0}, CHAT_MESSAGE_SLOT, chatMessageData, MData.scope.responce));		
+	}
 }
 
 module.exports = MClient;
