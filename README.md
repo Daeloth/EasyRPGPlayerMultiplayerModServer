@@ -221,17 +221,6 @@ cd frontend
 node build-games-json.js
 ```
 
-If you are using the submodule in production, commit and push the frontend changes, then update the backend submodule:
-
-```bash
-cd backend/frontend
-git pull origin main
-cd ../..
-git add frontend
-git commit -m "Update frontend submodule"
-git push
-```
-
 ## Protocol
 ### Server-to-Client
 All server-to-client packets start with a single byte that specifies its type
