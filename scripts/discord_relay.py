@@ -42,6 +42,9 @@ MAX_FRAME_BYTES = 65536
 MAX_DELIVERY_RETRIES = 3
 CONNECT_TIMEOUT_SECONDS = 10
 REQUEST_TIMEOUT_SECONDS = 15
+# Discord sits behind Cloudflare, which answers 403 to requests that use the
+# default "Python-urllib" User-Agent, so identify ourselves explicitly.
+USER_AGENT = "discord-chat-relay/1.0"
 
 
 async def post_to_webhook(webhook_url: str, content: str) -> None:
@@ -52,7 +55,7 @@ async def post_to_webhook(webhook_url: str, content: str) -> None:
         request = urllib.request.Request(
             webhook_url,
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
             method="POST",
         )
         try:
@@ -61,28 +64,49 @@ async def post_to_webhook(webhook_url: str, content: str) -> None:
                 log.info("Posted message to Discord (%d chars)", len(content))
                 return
         except urllib.error.HTTPError as error:
+            body = _read_error_body(error)
             if error.code == 429 and retries < MAX_DELIVERY_RETRIES:
                 retries += 1
-                delay = _retry_after_seconds(error)
+                delay = _retry_after_seconds(body, error.headers)
                 log.warning("Discord rate limited us, retrying in %.1fs", delay)
                 await asyncio.sleep(delay)
                 continue
-            log.error("Discord webhook responded with status %d", error.code)
+            # Log Discord's error message - it says things like
+            # "Invalid Webhook Token" or a Cloudflare block reason.
+            log.error(
+                "Discord webhook responded with status %d: %s",
+                error.code,
+                _summarize(body) or error.reason,
+            )
             return
         except (urllib.error.URLError, OSError) as error:
             log.error("Discord webhook request failed: %s", error)
             return
 
 
-def _retry_after_seconds(error: urllib.error.HTTPError) -> float:
+def _read_error_body(error: urllib.error.HTTPError) -> str:
     try:
-        body = json.loads(error.read().decode("utf-8", errors="replace"))
-        retry_after = body.get("retry_after")
+        return error.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _summarize(body: str, limit: int = 500) -> str:
+    body = body.strip()
+    if len(body) > limit:
+        return body[:limit] + "..."
+    return body
+
+
+def _retry_after_seconds(body: str, headers) -> float:
+    try:
+        parsed = json.loads(body)
+        retry_after = parsed.get("retry_after")
         if isinstance(retry_after, (int, float)) and retry_after > 0:
             return min(retry_after, REQUEST_TIMEOUT_SECONDS)
-    except (ValueError, OSError):
+    except (ValueError, AttributeError):
         pass
-    header = error.headers.get("Retry-After")
+    header = headers.get("Retry-After") if headers is not None else None
     try:
         if header is not None:
             seconds = float(header)
