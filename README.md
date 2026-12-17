@@ -118,6 +118,22 @@ requests get `429` with a `Retry-After` header.
   would exceed either cap, the oldest connection in that group is dropped
   (closed with code `4001`, "Replaced by a newer connection").
 
+## Discord webhook
+
+Set `server.discordWebhookUrl` (in `conf/conf.json` or `conf/conf.local.json`) to a
+Discord webhook URL to mirror **global chat messages** (the ones players send with
+the `[G]` / `!` global scope) to a Discord channel. Every game shares the same
+webhook; each message is posted as a regular text message in the form
+
+```
+**<game>** <player>: <message>
+```
+
+An empty URL (the default) disables the feature. Delivery is best-effort: messages
+are queued and sent one at a time, Discord rate limits (HTTP 429) are retried
+using the reported delay, and failed deliveries are only logged — gameplay is
+never affected. Local (map-scoped) chat is not sent to the webhook.
+
 ## Frontend dependency
 
 The frontend is maintained in a separate repository and is **not included as a Git submodule**. You must clone both the backend and frontend repositories.
