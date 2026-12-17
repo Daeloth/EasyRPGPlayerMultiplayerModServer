@@ -2,7 +2,8 @@
 	"server": 
 	{
 		"port": 4040,
-		"discordWebhookUrl": "",
+		"chatRelayHost": "",
+		"chatRelayPort": 25000,
 		"frameBufferUploadDir": "../frame_buffer_uploads",
 		"frameBufferUploadsPerMinute": 30,
 		"frameBufferBytesPerHour": 104857600,

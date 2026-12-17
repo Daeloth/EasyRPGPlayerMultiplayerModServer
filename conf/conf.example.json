@@ -3,6 +3,7 @@
 	{
 		"port": 4040,
 		"frontendPath": "../EasyRPGPlayerMultiplayerModFrontend",
-		"discordWebhookUrl": ""
+		"chatRelayHost": "",
+		"chatRelayPort": 25000
 	}
 }
