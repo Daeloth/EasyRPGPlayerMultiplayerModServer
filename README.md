@@ -120,35 +120,89 @@ requests get `429` with a `Retry-After` header.
 
 ## Frontend dependency
 
-The frontend is included as a Git submodule at `backend/frontend/`.
+The frontend is maintained in a separate repository and is **not included as a Git submodule**. You must clone both the backend and frontend repositories.
 
-### Production / fresh clone
+### Production / fresh installation
 
-```bash
-git clone --recurse-submodules https://github.com/hujle/hisui-gaming-server.git
-cd hisui-gaming-server
-npm install
-node main
-```
-
-Or, if you already cloned without submodules:
+Clone both repositories into the same parent directory:
 
 ```bash
-git submodule update --init
-npm install
-node main
+mkdir EasyRPGMultiplayer
+cd EasyRPGMultiplayer
+
+git clone https://github.com/MeQ21/EasyRPGPlayerMultiplayerModServer.git
+git clone https://github.com/MeQ21/EasyRPGPlayerMultiplayerModFrontend.git
 ```
 
-### Local development with a separate frontend checkout
+Your directory structure should look like this:
 
-If you want to work on the frontend repository separately without updating the submodule each time, copy `conf/conf.example.json` to `conf/conf.local.json` and point it at your local checkout:
+```text
+EasyRPGMultiplayer/
+├── EasyRPGPlayerMultiplayerModServer/
+└── EasyRPGPlayerMultiplayerModFrontend/
+```
+
+Navigate to the backend directory and install its dependencies:
+
+```bash
+cd EasyRPGPlayerMultiplayerModServer
+npm install
+```
+
+Copy the example configuration:
 
 ```bash
 cp conf/conf.example.json conf/conf.local.json
-# edit conf/conf.local.json
 ```
 
-Example `conf/conf.local.json`:
+Make sure `conf/conf.local.json` contains the correct path to your frontend checkout:
+
+```json
+{
+  "server": {
+    "frontendPath": "../EasyRPGPlayerMultiplayerModFrontend"
+  }
+}
+```
+
+You can now start the server:
+
+```bash
+node main.js
+```
+
+### Local development
+
+Since the frontend and backend are independent repositories, you can work on either one without affecting the other.
+
+To update the backend:
+
+```bash
+cd EasyRPGPlayerMultiplayerModServer
+git pull
+npm install
+```
+
+To update the frontend:
+
+```bash
+cd EasyRPGPlayerMultiplayerModFrontend
+git pull
+```
+
+After updating the frontend, restart the backend server if necessary.
+
+### Using a custom frontend location
+
+By default, the server expects the frontend to be located at:
+
+```text
+../EasyRPGPlayerMultiplayerModFrontend
+```
+
+relative to the backend directory.
+
+If your frontend is located elsewhere, change `frontendPath` in `conf/conf.local.json` to its absolute path:
 
 ```json
 {
@@ -157,8 +211,6 @@ Example `conf/conf.local.json`:
   }
 }
 ```
-
-`conf/conf.local.json` is gitignored so it will not affect other clones.
 
 ## Game data
 
