@@ -52,6 +52,18 @@ function createFriendsRouter(mainserver) {
         });
     });
 
+    router.get('/users/:id/friends', (req, res) => {
+        const owner = getUsernameById(req.params.id);
+        if (!owner) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        const onlineSet = onlineAccountIds();
+        const friends = getFriendships(owner.id).accepted
+            .map((id) => toPublicEntry(id, onlineSet));
+        res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.json({ user: { id: owner.id, username: owner.username }, friends: sortOnlineFirst(friends) });
+    });
+
     router.post('/friends/request', requireAuth, (req, res) => {
         const { accountId } = req.body || {};
         if (!accountId) {

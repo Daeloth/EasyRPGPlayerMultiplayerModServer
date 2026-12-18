@@ -12,6 +12,7 @@ const {
     getAccountById,
     getUsernameById,
     getAccountPfp,
+    searchUsersByName,
     registerGuestAccount,
     createRegisteredAccount,
     loginAccount,
@@ -436,6 +437,15 @@ function createAuthRouter(options = {}) {
             return res.status(409).json({ error: 'Changed on another device', ...saved.conflict });
         }
         res.json({ updatedAt: saved.updatedAt });
+    });
+
+    router.get('/users/search', (req, res) => {
+        const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+        if (query.length < 2 || query.length > 32) {
+            return res.status(400).json({ error: 'Search query must be 2-32 characters' });
+        }
+        res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.json({ users: searchUsersByName(query) });
     });
 
     router.get('/users/:id', (req, res) => {

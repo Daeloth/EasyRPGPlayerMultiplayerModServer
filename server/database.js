@@ -381,7 +381,7 @@ function getUsernameById(accountId) {
     }
 
     const query = `
-        SELECT a.id, a.username, a.guest_name, a.account_type, a.role, a.pfp_file, a.pfp_updated_at, d.playtime_total
+        SELECT a.id, a.username, a.guest_name, a.account_type, a.role, a.pfp_file, a.pfp_updated_at, d.playtime_total, d.playtime_by_game
         FROM accounts a
         LEFT JOIN account_data d ON d.account_id = a.id
         WHERE a.id = ?
@@ -395,8 +395,36 @@ function getUsernameById(accountId) {
         accountType: account.account_type,
         role: account.role,
         playtimeTotal: Number(account.playtime_total) || 0,
+        playtimeByGame: parsePlaytimeByGame(account.playtime_by_game),
         pfpUrl: formatPfpUrl(account.id.toString(), account.pfp_file, account.pfp_updated_at)
     };
+}
+
+function parsePlaytimeByGame(value) {
+    try {
+        const parsed = JSON.parse(value || '{}');
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+        return {};
+    }
+}
+
+function searchUsersByName(name, limit = 25) {
+    const query = name.trim().replace(/[\\%_]/g, '\\$&');
+    if (!query) return [];
+    return db.prepare(`
+        SELECT id, username, guest_name, account_type, pfp_file, pfp_updated_at
+        FROM accounts
+        WHERE COALESCE(username, guest_name) IS NOT NULL
+          AND COALESCE(username, guest_name) LIKE ? ESCAPE '\\'
+        ORDER BY COALESCE(username, guest_name) COLLATE NOCASE, id
+        LIMIT ?
+    `).all(`%${query}%`, limit).map((account) => ({
+        id: account.id.toString(),
+        username: account.username ?? account.guest_name,
+        accountType: account.account_type,
+        pfpUrl: formatPfpUrl(account.id.toString(), account.pfp_file, account.pfp_updated_at)
+    }));
 }
 
 function getAccountPfp(accountId) {
@@ -1155,6 +1183,7 @@ module.exports = {
     deleteSessionsForAccount,
     getAccountById,
     getUsernameById,
+    searchUsersByName,
     getAccountPfp,
     setAccountPfp,
     clearAccountPfp,

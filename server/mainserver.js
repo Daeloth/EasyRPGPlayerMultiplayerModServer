@@ -451,6 +451,12 @@ class MainServer {
 		app.get('/account/:id', (req, res) => {
 			res.sendFile('account.html', { root: this.#frontendPath });
 		});
+		app.get(['/friends', '/friends/'], (req, res) => {
+			res.sendFile('friends.html', { root: this.#frontendPath });
+		});
+		app.get('/friends/:id', (req, res) => {
+			res.sendFile('friends.html', { root: this.#frontendPath });
+		});
 
 		// Dedicated game page: /<game>/ or /<game>
 		app.get(/^\/([^/]+)\/?$/, (req, res, next) => {

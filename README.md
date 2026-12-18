@@ -13,8 +13,12 @@ When running, the server exposes:
 | `/<game>/` | Dedicated player page for that game; mobile browsers receive the touch-first page automatically |
 | `/account` | Your own account info page (total playtime, private guest UUID) |
 | `/account/<id>` | Public profile of another player by 64-bit account id |
+| `/friends` | Your friend list, requests, player search, and muted list |
+| `/friends/<id>` | Public friend list for a player |
 | `/api/players` | JSON API for total/game player counts |
 | `/api/users/<id>` | JSON API for a user's public profile (username) by 64-bit account id |
+| `/api/users/search?q=<name>` | Search public display names (2-32 characters; up to 25 matches) |
+| `/api/users/<id>/friends` | Public accepted-friends list for an account |
 | `/ws` | WebSocket endpoint for multiplayer clients |
 | `/easyrpg-player.html` | Standalone EasyRPG Player page |
 | `/src/*`, `/styles/*`, `/games/*`, `*.wasm`, etc. | Frontend static assets |
@@ -44,7 +48,11 @@ fields.
 {
   "id": "122202960792278850",
   "username": "SomePlayer",
-  "accountType": "registered"
+  "accountType": "registered",
+  "playtimeTotal": 3600,
+  "playtimeByGame": {
+    "sample-game": 3600
+  }
 }
 ```
 
@@ -64,6 +72,26 @@ Example:
 ```bash
 curl https://example.com/api/users/122202960792278850
 ```
+
+Public profiles also include `playtimeTotal` and `playtimeByGame`, with the
+per-game playtime keyed by game id.
+
+Search public display names without authentication:
+
+```
+GET /api/users/search?q=<name>
+```
+
+The trimmed query must be 2-32 characters. Results contain at most 25 users in
+`{ "users": [...] }`. Accepted friend lists are also public:
+
+```
+GET /api/users/<id>/friends
+```
+
+It returns the account's display name and friends in `{ "user": ..., "friends":
+[...] }`. Reading or changing friend requests, the signed-in user's friend
+list, and muted players continues to require authentication.
 
 ## Accounts and guests
 
@@ -86,8 +114,8 @@ does not have to be unique.
 
 Playtime is stored per account (total plus a per-game breakdown). Because it is
 keyed by account id, it is preserved automatically when a guest is converted
-into a registered account. Only the total is exposed publicly; the per-game
-breakdown is recorded but not displayed yet.
+into a registered account. The total and per-game breakdown are exposed on
+public profiles.
 
 The guest UUID is **private**: it is only returned by `/api/auth/me` (your own
 session) and is never included in the public `/api/users/<id>` profile.
