@@ -12,6 +12,7 @@ const GameServer = require('./gameserver');
 const conf = require('../conf/conf');
 const authRoutes = require('./auth-routes');
 const createFriendsRouter = require('./friends-routes');
+const createMuteRouter = require('./mute-routes');
 const createBanRouter = require('./ban-routes');
 const { validateSession, isAccountBanned, isIpBanned } = require('./database');
 const { saveCapture, getCaptures, deleteCapture } = require('./database');
@@ -22,6 +23,7 @@ const {
 } = require('./custom-charsets');
 const selectGamePage = require('./game-page');
 const { createFrameCaptureRouter } = require('./frame-captures');
+const { createPfpRouter } = require('./pfp-routes');
 const { ConnectionRegistry } = require('./connection-registry');
 const { createRateLimiter, clientIpFromRequest, DEFAULT_RATE_LIMITS } = require('./rate-limit');
 
@@ -35,6 +37,7 @@ class MainServer {
 	mdata;
 	#frontendPath;
 	#frameBufferUploadDir;
+	#pfpUploadDir;
 	#gameNames;
 	#app;
 	#emojisDir;
@@ -45,6 +48,9 @@ class MainServer {
 		this.mdata = new MData();
 		this.#frontendPath = this.#resolveFrontendPath(hostArgs);
 		this.#frameBufferUploadDir = path.resolve(hostArgs.frameBufferUploadDir);
+		this.#pfpUploadDir = hostArgs.pfpUploadDir
+			? path.resolve(hostArgs.pfpUploadDir)
+			: path.resolve(__dirname, '../../pfp_uploads');
 		this.#emojisDir = path.resolve(hostArgs.emojisDir);
 		this.#gameNames = new Set();
 		this.#refreshGameList();
@@ -219,7 +225,15 @@ class MainServer {
 		app.use(cookieParser());
 		app.use(express.json());
 		app.use('/api', authRoutes);
+		app.use('/api', createPfpRouter({
+			uploadDir: this.#pfpUploadDir,
+			maxBytes: hostArgs.pfpMaxBytes,
+			maxDimension: hostArgs.pfpMaxDimension,
+			uploadsPerMinute: hostArgs.pfpUploadsPerMinute,
+			logger: LogHelper,
+		}));
 		app.use('/api', createFriendsRouter(this));
+		app.use('/api', createMuteRouter());
 		app.use('/api', createBanRouter(this));
 
 		app.get('/api/players', (req, res) => {

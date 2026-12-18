@@ -3,6 +3,7 @@ const config = require('../conf/conf');
 const LogHelper = require("../loghelper");
 const { NpcSyncModule } = require("./modules/npc-sync");
 const { ChatRateLimiter } = require("./chat-rate-limit");
+const { ChatRelay } = require("./chat-relay");
 
 // Slot of the chat messages (DataPacketSlot::chatmsg in the game). The payload is the
 // nametag (32 bytes) and then the message (up to 512 bytes, UTF-8, ends with a 0 byte).
@@ -17,6 +18,9 @@ function chatMessageCharacters(payload) {
 }
 // One limiter for the whole server, so changing maps or games doesn't refill the tokens
 const chatRateLimiter = new ChatRateLimiter(config.rules.chatRateLimit);
+// One relay connection for the whole server, so global chat from every game
+// reaches the same Discord channel
+const chatRelay = new ChatRelay(config.server.chatRelayHost, config.server.chatRelayPort);
 
 const MAX_DATA_BATCH_BYTES = 1024 * 1024;
 const MAX_DATA_BATCH_RECORDS = 0xffff;
@@ -64,6 +68,11 @@ class MapServer {
 			if(!result.allowed) {
 				client.sendSystemMessage(`You are sending messages too fast, wait ${Math.ceil(result.retryAfterMs / 1000)}s before trying again.`);
 				return;
+			}
+			// Global chat messages (sent with the broadcastForGame flag) are also
+			// mirrored to the configured chat relay, which forwards them to Discord.
+			if(packet.flags.broadcastForGame) {
+				chatRelay.sendGlobalChatMessage(client.game.name, client.username, packet.data);
 			}
 		}
 		if(this.npcSync?.isSlotHandledByThisModule(packet.slot)) {

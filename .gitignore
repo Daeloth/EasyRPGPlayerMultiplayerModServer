@@ -132,3 +132,7 @@ dist
 # Local configuration overrides
 conf/conf.local.json
 
+# Python artifacts (scripts/discord_relay.py)
+__pycache__/
+*.pyc
+

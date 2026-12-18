@@ -11,6 +11,7 @@ const {
     deleteSessionsForAccount,
     getAccountById,
     getUsernameById,
+    getAccountPfp,
     registerGuestAccount,
     createRegisteredAccount,
     loginAccount,
@@ -335,6 +336,7 @@ function createAuthRouter(options = {}) {
         }
 
         const accountData = getAccountData(req.auth.accountId);
+        const pfpInfo = getAccountPfp(req.auth.accountId);
         const token = getTokenFromRequest(req);
         res.json({
             authenticated: true,
@@ -343,6 +345,7 @@ function createAuthRouter(options = {}) {
             username: req.auth.username,
             guestUuid: req.auth.guestUuid,
             role: req.auth.role,
+            pfpUrl: pfpInfo?.pfpUrl || null,
             authToken: token,
             ...accountData
         });
