@@ -78,6 +78,17 @@ function initializeSchema() {
         CREATE INDEX IF NOT EXISTS idx_friendships_requester ON friendships(requester_id);
         CREATE INDEX IF NOT EXISTS idx_friendships_addressee ON friendships(addressee_id);
 
+        CREATE TABLE IF NOT EXISTS muted_players (
+            account_id TEXT NOT NULL,
+            muted_account_id TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (account_id, muted_account_id),
+            FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+            FOREIGN KEY (muted_account_id) REFERENCES accounts(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_muted_players_account ON muted_players(account_id);
+
         CREATE TABLE IF NOT EXISTS captures (
             id INTEGER PRIMARY KEY,
             account_id TEXT NOT NULL,
@@ -1018,6 +1029,51 @@ function listBannedIps() {
     }));
 }
 
+function getMutedPlayers(accountId) {
+    const id = accountId.toString();
+    if (!/^\d+$/.test(id)) {
+        return [];
+    }
+    return db.prepare(`
+        SELECT mp.muted_account_id AS id, a.username AS name, a.account_type AS accountType, mp.created_at AS mutedAt
+        FROM muted_players mp
+        JOIN accounts a ON a.id = mp.muted_account_id
+        WHERE mp.account_id = ?
+        ORDER BY mp.created_at DESC
+    `).all(id);
+}
+
+function mutePlayer(accountId, targetAccountId) {
+    const account = accountId.toString();
+    const target = targetAccountId.toString();
+    if (!/^\d+$/.test(account) || !/^\d+$/.test(target)) {
+        throw new Error('Invalid account id');
+    }
+    if (account === target) {
+        throw new Error('Cannot mute yourself');
+    }
+    if (!getAccountById(account) || !getAccountById(target)) {
+        throw new Error('Account not found');
+    }
+    db.prepare(`
+        INSERT OR IGNORE INTO muted_players (account_id, muted_account_id, created_at)
+        VALUES (?, ?, ?)
+    `).run(account, target, now());
+}
+
+function unmutePlayer(accountId, targetAccountId) {
+    const account = accountId.toString();
+    const target = targetAccountId.toString();
+    if (!/^\d+$/.test(account) || !/^\d+$/.test(target)) {
+        throw new Error('Invalid account id');
+    }
+    const result = db.prepare(`
+        DELETE FROM muted_players
+        WHERE account_id = ? AND muted_account_id = ?
+    `).run(account, target);
+    return result.changes > 0;
+}
+
 module.exports = {
     db,
     createGuestAccount,
@@ -1045,6 +1101,9 @@ module.exports = {
     createFriendRequest,
     respondFriendRequest,
     removeFriendship,
+    getMutedPlayers,
+    mutePlayer,
+    unmutePlayer,
     saveCapture,
     getCaptures,
     deleteCapture,

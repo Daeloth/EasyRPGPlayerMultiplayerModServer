@@ -12,6 +12,7 @@ const GameServer = require('./gameserver');
 const conf = require('../conf/conf');
 const authRoutes = require('./auth-routes');
 const createFriendsRouter = require('./friends-routes');
+const createMuteRouter = require('./mute-routes');
 const createBanRouter = require('./ban-routes');
 const { validateSession, isAccountBanned, isIpBanned } = require('./database');
 const { saveCapture, getCaptures, deleteCapture } = require('./database');
@@ -220,6 +221,7 @@ class MainServer {
 		app.use(express.json());
 		app.use('/api', authRoutes);
 		app.use('/api', createFriendsRouter(this));
+		app.use('/api', createMuteRouter());
 		app.use('/api', createBanRouter(this));
 
 		app.get('/api/players', (req, res) => {
