@@ -175,6 +175,17 @@ function ensureRoleColumn() {
     }
 }
 
+function ensurePfpColumns() {
+    const columns = db.prepare('PRAGMA table_info(accounts)').all();
+    const names = columns.map((column) => column.name);
+    if (!names.includes('pfp_file')) {
+        db.exec('ALTER TABLE accounts ADD COLUMN pfp_file TEXT');
+    }
+    if (!names.includes('pfp_updated_at')) {
+        db.exec('ALTER TABLE accounts ADD COLUMN pfp_updated_at INTEGER');
+    }
+}
+
 // Databases from before account ids became text (integer ids) are no longer converted.
 // Refuse them with a clear message instead of failing later in some query.
 function assertCurrentAccountIds() {
@@ -191,6 +202,7 @@ initializeSchema();
 ensureGuestNameColumn();
 ensurePlaytimeColumns();
 ensureRoleColumn();
+ensurePfpColumns();
 assertCurrentAccountIds();
 
 function generateAccountId() {
@@ -356,6 +368,12 @@ function getAccountById(accountId) {
     return stmt.get(accountId.toString());
 }
 
+function formatPfpUrl(accountId, pfpFile, pfpUpdatedAt) {
+    if (!pfpFile) return null;
+    const version = pfpUpdatedAt ? `?v=${pfpUpdatedAt}` : '';
+    return `/api/users/${accountId}/pfp${version}`;
+}
+
 function getUsernameById(accountId) {
     const id = accountId.toString();
     if (!/^\d+$/.test(id)) {
@@ -363,7 +381,7 @@ function getUsernameById(accountId) {
     }
 
     const query = `
-        SELECT a.id, a.username, a.guest_name, a.account_type, a.role, d.playtime_total
+        SELECT a.id, a.username, a.guest_name, a.account_type, a.role, a.pfp_file, a.pfp_updated_at, d.playtime_total
         FROM accounts a
         LEFT JOIN account_data d ON d.account_id = a.id
         WHERE a.id = ?
@@ -376,8 +394,58 @@ function getUsernameById(accountId) {
         username: account.username ?? account.guest_name,
         accountType: account.account_type,
         role: account.role,
-        playtimeTotal: Number(account.playtime_total) || 0
+        playtimeTotal: Number(account.playtime_total) || 0,
+        pfpUrl: formatPfpUrl(account.id.toString(), account.pfp_file, account.pfp_updated_at)
     };
+}
+
+function getAccountPfp(accountId) {
+    const id = accountId.toString();
+    if (!/^\d+$/.test(id)) {
+        return null;
+    }
+    const row = db.prepare('SELECT pfp_file, pfp_updated_at FROM accounts WHERE id = ?').get(id);
+    if (!row) return null;
+    return {
+        pfpFile: row.pfp_file || null,
+        pfpUpdatedAt: row.pfp_updated_at || null,
+        pfpUrl: formatPfpUrl(id, row.pfp_file, row.pfp_updated_at)
+    };
+}
+
+function setAccountPfp(accountId, pfpFile, updatedAt = now()) {
+    const id = accountId.toString();
+    const transaction = db.transaction(() => {
+        const existing = db.prepare('SELECT pfp_file FROM accounts WHERE id = ?').get(id);
+        if (!existing) {
+            return null;
+        }
+        db.prepare('UPDATE accounts SET pfp_file = ?, pfp_updated_at = ? WHERE id = ?')
+            .run(pfpFile, updatedAt, id);
+        return {
+            previousFile: existing.pfp_file || null,
+            pfpFile,
+            pfpUpdatedAt: updatedAt,
+            pfpUrl: formatPfpUrl(id, pfpFile, updatedAt)
+        };
+    });
+    return transaction();
+}
+
+function clearAccountPfp(accountId) {
+    const id = accountId.toString();
+    const transaction = db.transaction(() => {
+        const existing = db.prepare('SELECT pfp_file FROM accounts WHERE id = ?').get(id);
+        if (!existing) {
+            return null;
+        }
+        db.prepare('UPDATE accounts SET pfp_file = NULL, pfp_updated_at = NULL WHERE id = ?')
+            .run(id);
+        return {
+            previousFile: existing.pfp_file || null
+        };
+    });
+    return transaction();
 }
 
 function getAccountByUsername(username) {
@@ -1087,6 +1155,10 @@ module.exports = {
     deleteSessionsForAccount,
     getAccountById,
     getUsernameById,
+    getAccountPfp,
+    setAccountPfp,
+    clearAccountPfp,
+    formatPfpUrl,
     getAccountByUsername,
     registerGuestAccount,
     createRegisteredAccount,

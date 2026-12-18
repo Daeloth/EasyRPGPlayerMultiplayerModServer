@@ -6,6 +6,10 @@
 		"frameBufferUploadsPerMinute": 30,
 		"frameBufferBytesPerHour": 104857600,
 		"frameBufferMaxTotalBytes": 2147483648,
+		"pfpUploadDir": "../pfp_uploads",
+		"pfpMaxBytes": 524288,
+		"pfpMaxDimension": 512,
+		"pfpUploadsPerMinute": 10,
 		"trustProxy": false
 	},
 
