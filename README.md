@@ -118,6 +118,47 @@ requests get `429` with a `Retry-After` header.
   would exceed either cap, the oldest connection in that group is dropped
   (closed with code `4001`, "Replaced by a newer connection").
 
+## Discord relay
+
+Global chat messages (the ones players send with the `[G]` / `!` global scope)
+can be mirrored to a Discord channel. Since Discord may be unreachable from
+the game server, the backend does **not** call Discord directly: it sends each
+message over plain TCP to a relay server, which forwards it to the webhook.
+
+1. On a server that can reach Discord, run the standalone relay
+   (`scripts/discord_relay.py`, Python 3.9+, standard library only):
+
+   ```sh
+   python3 scripts/discord_relay.py --webhook-url https://discord.com/api/webhooks/... --host 0.0.0.0 --port 25000
+   ```
+
+   (the webhook URL can also be given via the `DISCORD_WEBHOOK_URL`
+   environment variable). Restrict access to the relay port with a firewall —
+   anyone who can reach it can post to your webhook.
+2. In `conf/conf.json` or `conf/conf.local.json`, point the backend at it:
+
+   ```json
+   {
+     "server": {
+       "chatRelayHost": "relay.example.net",
+       "chatRelayPort": 25000
+     }
+   }
+   ```
+
+An empty `chatRelayHost` (the default) disables the feature. Every game shares
+the same relay; each message is sent as a plain text frame and posted by the
+relay as a regular text message in the form
+
+```
+**<game>** <player>: <message>
+```
+
+Delivery is best-effort: messages are queued and written one at a time over a
+reconnecting connection, the relay retries Discord rate limits (HTTP 429)
+using the reported delay, and failures are only logged — gameplay is never
+affected. Local (map-scoped) chat is never sent to the relay.
+
 ## Frontend dependency
 
 The frontend is maintained in a separate repository and is **not included as a Git submodule**. You must clone both the backend and frontend repositories.
