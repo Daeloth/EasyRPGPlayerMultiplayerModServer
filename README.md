@@ -187,6 +187,14 @@ reconnecting connection, the relay retries Discord rate limits (HTTP 429)
 using the reported delay, and failures are only logged — gameplay is never
 affected. Local (map-scoped) chat is never sent to the relay.
 
+## Personal chat messages
+
+The client sends a private message as an ordinary chat packet (slot 11), with
+the message body prefixed by `[pm<player-id>]`. For example,
+`[pm123456]Hello`. The server removes the prefix and sends the chat packet only
+to that player, using the existing `personal` data scope. A target must be
+connected to the same game. Personal messages are not relayed to Discord.
+
 ## Frontend dependency
 
 The frontend is maintained in a separate repository and is **not included as a Git submodule**. You must clone both the backend and frontend repositories.
@@ -322,6 +330,9 @@ Player data batch structure
 |UInt32 LE|10|Recipient map number|
 |UInt16 LE|14|Record count (nonzero)|
 |Repeated|16|Records: UInt16 LE data slot, UInt16 LE payload length, payload bytes|
+
+Scope values are `0` response, `1` personal, `2` map, `3` game, `4` server,
+and `5` direct. Personal chat packets are delivered only to their target.
 
 The scope, owner, and recipient map apply to every record in the batch. The
 server batches contiguous records with matching metadata and sends them after

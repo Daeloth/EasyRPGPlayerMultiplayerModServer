@@ -4,6 +4,7 @@ const LogHelper = require("../loghelper");
 const { NpcSyncModule } = require("./modules/npc-sync");
 const { ChatRateLimiter } = require("./chat-rate-limit");
 const { ChatRelay } = require("./chat-relay");
+const { parsePersonalChatMessage } = require("./chat-message");
 
 // Slot of the chat messages (DataPacketSlot::chatmsg in the game). The payload is the
 // nametag (32 bytes) and then the message (up to 512 bytes, UTF-8, ends with a 0 byte).
@@ -67,6 +68,29 @@ class MapServer {
 			const result = chatRateLimiter.tryConsume(sender, chatMessageCharacters(packet.data));
 			if(!result.allowed) {
 				client.sendSystemMessage(`You are sending messages too fast, wait ${Math.ceil(result.retryAfterMs / 1000)}s before trying again.`);
+				return;
+			}
+			const personalMessage = parsePersonalChatMessage(packet.data);
+			if (personalMessage) {
+				if (!personalMessage.message.trim()) {
+					client.sendSystemMessage('Personal messages cannot be empty.');
+					return;
+				}
+				const recipient = Object.values(this.gameserver.clients).find((candidate) =>
+					personalMessage.recipientId.startsWith('conn-')
+						? String(candidate.connectionId) === personalMessage.recipientId.slice(5)
+						: candidate.accountId && String(candidate.accountId) === personalMessage.recipientId
+				);
+				if (!recipient) {
+					client.sendSystemMessage('That player is no longer online.');
+					return;
+				}
+				recipient.sendMDataPackets(MData.make(
+					client,
+					packet.slot,
+					personalMessage.payload,
+					MData.scope.personal
+				));
 				return;
 			}
 			// Global chat messages (sent with the broadcastForGame flag) are also
